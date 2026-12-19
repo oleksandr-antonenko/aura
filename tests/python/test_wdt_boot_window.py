@@ -231,6 +231,9 @@ static int smp_init(void) { return 0; }
 static int pmgr_init(void) { return 0; }
 static bool nvme_shutdown(void) { return true; }
 static int kboot_reserve_usb_dma(void) { return 0; }
+static bool kboot_atc0_reserved(void) { return false; }
+static int kboot_finalize_atc0(bool stopped, bool reserved) { (void)stopped; (void)reserved; return 0; }
+static bool usb_iodev_shutdown(void) { return true; }
 #define DCP_SLEEP_IF_EXTERNAL 0
 static int display_shutdown(int mode) { (void)mode; return 0; }
 static void fb_set_active(bool active) { (void)active; }
@@ -243,7 +246,7 @@ NOOP(gxf_init) NOOP(debugport_powerup) NOOP(debugport_check)
 NOOP(j873_usb_prep) NOOP(j873_usb_wake_hpms) NOOP(j873_n1_power)
 NOOP(j873_sdreader_power) NOOP(j873_pcie_prep) NOOP(tps6598x_enable_debugusb)
 NOOP(cpufreq_fixup) NOOP(stage1_read_boot_record) NOOP(pmu_clear_panic_counter)
-NOOP(usb_cdc_cleanup) NOOP(exception_shutdown) NOOP(usb_iodev_shutdown)
+NOOP(usb_cdc_cleanup) NOOP(exception_shutdown)
 NOOP(stage1_log_flush)
 
 static struct {
