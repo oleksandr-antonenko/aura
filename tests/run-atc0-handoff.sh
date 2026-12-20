@@ -14,7 +14,7 @@ ${CC:-cc} -std=gnu11 -D_GNU_SOURCE -O1 -g -Wall -Wextra \
     -Wno-unused-function -Wno-unused-parameter -Wno-sign-compare -Wno-format-truncation \
     -Wno-attributes -fsanitize=address,undefined -fno-omit-frame-pointer \
     -fno-sanitize-recover=undefined -I"$out/build/src" -I"$root/src" -I"$root" \
-    "$out/build/src/atc0_handoff_host.c" "$out/build/src/kboot_atc.c" \
+    "$out/build/src/atc0_handoff_host.c" "$out/build/src/kboot_atc.c" src/atc_fuses_t8103.c \
     src/libfdt/fdt.c src/libfdt/fdt_ro.c src/libfdt/fdt_rw.c src/libfdt/fdt_wip.c \
     src/libfdt/fdt_sw.c src/libfdt/fdt_empty_tree.c src/libfdt/fdt_strerror.c \
     src/libfdt/fdt_addresses.c -o "$out/build/handoff"
