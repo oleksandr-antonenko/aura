@@ -565,10 +565,17 @@ bool usb_atc0_quiescent(void)
     struct usb_t6050_regs regs;
 
     /* Validate the PHY, DRD and DART layout and port association before any device reads. */
-    if (usb_atc0_used() || usb_t6050_get_regs(&regs) ||
-        pmgr_adt_is_powered("/arm-io/atc-phy0") != 1 ||
-        pmgr_adt_is_powered("/arm-io/usb-drd0") != 1)
+    if (usb_atc0_used() || usb_t6050_get_regs(&regs))
         return false;
+    if (pmgr_adt_is_powered("/arm-io/atc-phy0") != 1 ||
+        pmgr_adt_is_powered("/arm-io/usb-drd0") != 1) {
+        /*
+         * Experimental (j714s diag): a power-gated PHY and DRD hold no state, so a port
+         * this boot never used is idle. A clock-gated one may retain state: reserved.
+         */
+        return pmgr_adt_is_power_gated("/arm-io/atc-phy0", NULL, 0) == 1 &&
+               pmgr_adt_is_power_gated("/arm-io/usb-drd0", NULL, 0) == 1;
+    }
     if (!(read32(regs.pipe + PIPEHANDLER_AON_GEN) & PIPEHANDLER_AON_GEN_DWC3_RESET_N))
         return true;
 
@@ -589,7 +596,13 @@ int usb_atc0_diag(char *buf, size_t len)
     struct usb_t6050_regs regs;
     int phy = pmgr_adt_is_powered("/arm-io/atc-phy0");
     int drd = pmgr_adt_is_powered("/arm-io/usb-drd0");
-    int n = snprintf(buf, len, "used=%d phy0_pwr=%d drd0_pwr=%d", usb_atc0_used(), phy, drd);
+    char ps_phy[96], ps_drd[96];
+    int pg_phy = pmgr_adt_is_power_gated("/arm-io/atc-phy0", ps_phy, sizeof(ps_phy));
+    int pg_drd = pmgr_adt_is_power_gated("/arm-io/usb-drd0", ps_drd, sizeof(ps_drd));
+    int n = snprintf(buf, len,
+                     "used=%d phy0_pwr=%d drd0_pwr=%d phy0_pg=%d[%s] drd0_pg=%d[%s] quiescent=%d",
+                     usb_atc0_used(), phy, drd, pg_phy, ps_phy, pg_drd, ps_drd,
+                     usb_atc0_quiescent());
 
     if (n < 0 || (size_t)n >= len)
         return n;

@@ -40,6 +40,7 @@ static u32 run, halt=DWC3_DSTS_DEVCTRLHLT, events, endpoints;
 struct usb_t6050_regs { u64 phy, phy_size, digital, pipe, pipe_size, dwc; };
 static bool usb_atc0_used(void) { return used; }
 static int pmgr_adt_is_powered(const char *p) { return strstr(p,"atc-phy0") ? phy_powered : powered; }
+static int pmgr_adt_is_power_gated(const char *p, char *b, size_t l) { (void)p; (void)b; (void)l; return 0; }
 static int usb_t6050_get_regs(struct usb_t6050_regs *r) { r->dwc=0x100000; r->pipe=0x200000; return layout ? 0 : -1; }
 static u32 read32(uintptr_t address) {
     assert(powered == 1 && phy_powered == 1 && layout && !used);

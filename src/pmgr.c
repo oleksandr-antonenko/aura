@@ -737,6 +737,47 @@ int pmgr_adt_is_powered(const char *path)
     return 1;
 }
 
+/*
+ * 1 when every real gate of the ADT node is power-gated (actual state PWRGATE: its
+ * logic lost power, so no controller state survives), 0 when any is not, -1 on error.
+ * buf (if given) receives the raw PS words.
+ */
+int pmgr_adt_is_power_gated(const char *path, char *buf, size_t blen)
+{
+    int ret = 1, n = 0;
+
+    if (buf && blen)
+        buf[0] = 0;
+    if (!pmgr_initialized)
+        return -1;
+    int node = adt_path_offset(adt, path);
+    if (node < 0)
+        return -1;
+    u32 len;
+    const u32 *devices = adt_getprop(adt, node, "clock-gates", &len);
+    if (!devices || !len || len % sizeof(*devices))
+        return -1;
+    for (u32 i = 0; i < len / sizeof(*devices); i++) {
+        const struct pmgr_device *device;
+        u16 id = FIELD_GET(PMGR_DEVICE_ID, devices[i]);
+        u8 die = FIELD_GET(PMGR_DIE_ID, devices[i]);
+
+        if (pmgr_find_device(id, &device))
+            return -1;
+        if (device->flags & PMGR_FLAG_VIRTUAL)
+            continue;
+        uintptr_t addr = pmgr_device_get_addr(die, device);
+        if (!addr)
+            return -1;
+        u32 ps = read32(addr);
+        if (buf && n >= 0 && (size_t)n < blen)
+            n += snprintf(buf + n, blen - n, "%s%x:%x", n ? "," : "", id, ps);
+        if (FIELD_GET(PMGR_PS_ACTUAL, ps) != PMGR_PS_PWRGATE)
+            ret = 0;
+    }
+    return ret;
+}
+
 static void pmgr_gate_fill(u8 die, u16 id, struct pmgr_gate *gate)
 {
     const struct pmgr_device *device;
