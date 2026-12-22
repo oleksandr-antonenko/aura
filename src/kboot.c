@@ -17249,8 +17249,10 @@ int kboot_finalize_atc0(bool usb_stopped, bool debug_reserved)
     bool may_probe =
         usb_stopped && !debug_reserved && !kboot_atc0_reserved() && !retained && !overflow;
 
+    int ret = kboot_handoff_atc0(fdt, size, may_probe ? usb_atc0_quiescent : NULL);
+
     /* Diagnostic: why the handoff did or did not happen, published as /chosen/aurora,atc0-diag. */
-    static char diag[512];
+    static char diag[768];
     const char *serial = kboot_serial_console_reason();
     int n = snprintf(diag, sizeof(diag),
                      "usb_stopped_dma_ok=%d debug_reserved=%d reserved_now=%d aura_debug=%d "
@@ -17270,7 +17272,6 @@ int kboot_finalize_atc0(bool usb_stopped, bool debug_reserved)
             n += m;
     }
 
-    int ret = kboot_handoff_atc0(fdt, size, may_probe ? usb_atc0_quiescent : NULL);
 
     if (n > 0 && (size_t)n < sizeof(diag))
         snprintf(diag + n, sizeof(diag) - n, " ret=%d", ret);

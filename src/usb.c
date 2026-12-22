@@ -559,35 +559,79 @@ static int usb_drd_get_regs(u32 idx, struct usb_drd_regs *regs)
     return 0;
 }
 
-/* An earlier stage is not covered by this image's controller-use record. */
-bool usb_atc0_quiescent(void)
-{
-    struct usb_t6050_regs regs;
+static char atc0_note[192];
 
-    /* Validate the PHY, DRD and DART layout and port association before any device reads. */
-    if (usb_atc0_used() || usb_t6050_get_regs(&regs))
-        return false;
-    if (pmgr_adt_is_powered("/arm-io/atc-phy0") != 1 ||
-        pmgr_adt_is_powered("/arm-io/usb-drd0") != 1) {
-        /*
-         * Experimental (j714s diag): a power-gated PHY and DRD hold no state, so a port
-         * this boot never used is idle. A clock-gated one may retain state: reserved.
-         */
-        return pmgr_adt_is_power_gated("/arm-io/atc-phy0", NULL, 0) == 1 &&
-               pmgr_adt_is_power_gated("/arm-io/usb-drd0", NULL, 0) == 1;
-    }
-    if (!(read32(regs.pipe + PIPEHANDLER_AON_GEN) & PIPEHANDLER_AON_GEN_DWC3_RESET_N))
+const char *usb_atc0_note(void)
+{
+    return atc0_note;
+}
+
+/* The retired-device check on a clocked controller. */
+static bool usb_atc0_regs_idle(const struct usb_t6050_regs *regs)
+{
+    if (!(read32(regs->pipe + PIPEHANDLER_AON_GEN) & PIPEHANDLER_AON_GEN_DWC3_RESET_N))
         return true;
 
     /* The same retired-device check used before T6050 CDC takes the PIPE. */
-    u32 mux = read32(regs.pipe + PIPEHANDLER_MUX_CTRL) & 0x73;
+    u32 mux = read32(regs->pipe + PIPEHANDLER_MUX_CTRL) & 0x73;
     if (mux != 0x22 && mux != 0x42)
         return false;
-    return (read32(regs.dwc + DWC3_GCTL) & DWC3_GCTL_PRTCAPDIR(DWC3_GCTL_PRTCAP_OTG)) ==
+    return (read32(regs->dwc + DWC3_GCTL) & DWC3_GCTL_PRTCAPDIR(DWC3_GCTL_PRTCAP_OTG)) ==
                DWC3_GCTL_PRTCAPDIR(DWC3_GCTL_PRTCAP_DEVICE) &&
-           !(read32(regs.dwc + DWC3_DCTL) & DWC3_DCTL_RUN_STOP) &&
-           (read32(regs.dwc + DWC3_DSTS) & DWC3_DSTS_DEVCTRLHLT) &&
-           !read32(regs.dwc + DWC3_DEVTEN) && !read32(regs.dwc + DWC3_DALEPENA);
+           !(read32(regs->dwc + DWC3_DCTL) & DWC3_DCTL_RUN_STOP) &&
+           (read32(regs->dwc + DWC3_DSTS) & DWC3_DSTS_DEVCTRLHLT) &&
+           !read32(regs->dwc + DWC3_DEVTEN) && !read32(regs->dwc + DWC3_DALEPENA);
+}
+
+/* An earlier stage is not covered by this image's controller-use record. */
+bool usb_atc0_quiescent(void)
+{
+    static struct pmgr_saved_modes saved_phy, saved_drd;
+    struct usb_t6050_regs regs;
+
+    atc0_note[0] = 0;
+    /* Validate the PHY, DRD and DART layout and port association before any device reads. */
+    if (usb_atc0_used() || usb_t6050_get_regs(&regs))
+        return false;
+    if (pmgr_adt_is_powered("/arm-io/atc-phy0") == 1 &&
+        pmgr_adt_is_powered("/arm-io/usb-drd0") == 1) {
+        snprintf(atc0_note, sizeof(atc0_note), "active");
+        return usb_atc0_regs_idle(&regs);
+    }
+
+    /*
+     * Experimental (j714s diag): the controller is clock- or power-gated and may keep
+     * state from an earlier stage. Ungate it just long enough to run the same check,
+     * then put every domain back in its saved mode, whatever the answer.
+     */
+    if (pmgr_adt_power_enable_traced_saved("/arm-io/atc-phy0", &saved_phy)) {
+        snprintf(atc0_note, sizeof(atc0_note), "ungate phy0 failed");
+        return false;
+    }
+    if (pmgr_adt_power_enable_traced_saved("/arm-io/usb-drd0", &saved_drd)) {
+        pmgr_restore_modes(&saved_phy);
+        snprintf(atc0_note, sizeof(atc0_note), "ungate drd0 failed");
+        return false;
+    }
+    u32 aon = read32(regs.pipe + PIPEHANDLER_AON_GEN);
+    u32 mux = read32(regs.pipe + PIPEHANDLER_MUX_CTRL);
+    u32 gctl = 0, dctl = 0, dsts = 0, devten = 0, dalepena = 0;
+    if (aon & PIPEHANDLER_AON_GEN_DWC3_RESET_N) {
+        gctl = read32(regs.dwc + DWC3_GCTL);
+        dctl = read32(regs.dwc + DWC3_DCTL);
+        dsts = read32(regs.dwc + DWC3_DSTS);
+        devten = read32(regs.dwc + DWC3_DEVTEN);
+        dalepena = read32(regs.dwc + DWC3_DALEPENA);
+    }
+    bool idle = usb_atc0_regs_idle(&regs);
+    pmgr_restore_modes(&saved_drd);
+    pmgr_restore_modes(&saved_phy);
+    snprintf(atc0_note, sizeof(atc0_note),
+             "ungated aon=%x mux=%x gctl=%x dctl=%x dsts=%x devten=%x dalepena=%x idle=%d "
+             "restored phy0_pwr=%d drd0_pwr=%d",
+             aon, mux, gctl, dctl, dsts, devten, dalepena, idle,
+             pmgr_adt_is_powered("/arm-io/atc-phy0"), pmgr_adt_is_powered("/arm-io/usb-drd0"));
+    return idle;
 }
 
 /* Diagnostic only: the inputs of usb_atc0_quiescent(), read under the same power guard. */
@@ -600,9 +644,8 @@ int usb_atc0_diag(char *buf, size_t len)
     int pg_phy = pmgr_adt_is_power_gated("/arm-io/atc-phy0", ps_phy, sizeof(ps_phy));
     int pg_drd = pmgr_adt_is_power_gated("/arm-io/usb-drd0", ps_drd, sizeof(ps_drd));
     int n = snprintf(buf, len,
-                     "used=%d phy0_pwr=%d drd0_pwr=%d phy0_pg=%d[%s] drd0_pg=%d[%s] quiescent=%d",
-                     usb_atc0_used(), phy, drd, pg_phy, ps_phy, pg_drd, ps_drd,
-                     usb_atc0_quiescent());
+                     "used=%d phy0_pwr=%d drd0_pwr=%d phy0_pg=%d[%s] drd0_pg=%d[%s] probe=[%s]",
+                     usb_atc0_used(), phy, drd, pg_phy, ps_phy, pg_drd, ps_drd, atc0_note);
 
     if (n < 0 || (size_t)n >= len)
         return n;
