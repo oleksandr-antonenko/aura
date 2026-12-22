@@ -535,17 +535,25 @@ next_stage:
         uartproxy_run(NULL);
         panic("NVMe handoff failed\n");
     }
+#if !defined(BRINGUP) && !defined(STAGE1)
+    /* Cleanup itself can stop/unregister a gadget, losing its ownership evidence. */
+    bool atc0_debug_reserved = kboot_atc0_reserved();
+    bool usb_stopped = false, usb_dma_ok = false;
+#endif
     usb_cdc_cleanup();
     exception_shutdown();
 #ifndef BRINGUP
     if (chip_id != T8152) {
+#ifdef STAGE1
         usb_iodev_shutdown();
-#ifndef STAGE1
+#else
+        usb_stopped = usb_iodev_shutdown();
         /*
          * A controller that could not be stopped keeps its buffers: boot on with
          * them reserved, so the kernel never hands out memory it may still write.
          */
-        if (kboot_reserve_usb_dma())
+        usb_dma_ok = !kboot_reserve_usb_dma();
+        if (!usb_dma_ok)
             printf("USB: retained DMA not fully reserved; booting on\n");
 #endif
         /* Its firmware may still use memory the next stage will reuse. */
@@ -559,6 +567,18 @@ next_stage:
             panic("Display handoff failed\n");
         }
     }
+#ifndef STAGE1
+    /* No fallible display shutdown may return to proxy after publishing ownership. */
+    if (kboot_finalize_atc0(usb_stopped && usb_dma_ok, atc0_debug_reserved) < 0) {
+        fb_set_active(true);
+        printf("ATC0 handoff failed; returning to proxy\n");
+        if (!secboot_unrequested_proxy_allowed())
+            flush_and_reboot();
+        proxy_fallback("ATC0 handoff failed");
+        uartproxy_run(NULL);
+        panic("ATC0 handoff failed\n");
+    }
+#endif
 #ifdef USE_FB
     fb_shutdown(next_stage.restore_logo);
 #endif
